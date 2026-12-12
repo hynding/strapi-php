@@ -966,9 +966,9 @@ final class Builder
 
         foreach (self::finalizeWrapping($wrapping, $chainWrapping) as $kind) {
             if ($kind === WrappedTypeDef::LIST) {
-                $type = Type::listOf($type);
-            } elseif ($type instanceof NullableType) {
-                $type = Type::nonNull($type);
+                $type = new ListOfType($type);
+            } elseif ($type instanceof Type && $type instanceof NullableType) {
+                $type = new NonNull($type);
             }
         }
 
