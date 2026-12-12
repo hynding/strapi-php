@@ -43,7 +43,14 @@ final class BuildContextTest extends TestCase
         self::assertSame('/', $ctx['env']['STRAPI_ADMIN_BACKEND_URL'], 'same origin → the server path');
         self::assertSame('true', $ctx['env']['STRAPI_TELEMETRY_DISABLED']);
         self::assertSame(['minify' => false], $ctx['options']);
-        self::assertSame([], $ctx['plugins'], 'no admin plugin is installed in node_modules');
+        $releasesPath = dirname(__DIR__, 4) . '/plugins/releases';
+        self::assertSame([[
+            'name' => 'releases',
+            'importName' => 'releases',
+            'type' => 'local',
+            'modulePath' => '../../../../packages/plugins/releases/admin/dist/index.mjs',
+            'path' => $releasesPath,
+        ]], $ctx['plugins'], 'no admin plugin is installed in node_modules; the Composer-bundled releases plugin ships its built admin');
         self::assertFalse($ctx['nextDesignSystem']);
         self::assertSame(CreateBuildContext::DEFAULT_BROWSERSLIST, $ctx['target']);
 
@@ -52,6 +59,8 @@ final class BuildContextTest extends TestCase
         self::assertStringContainsString("minify: false", $vite);
         self::assertStringContainsString("name: 'strapi/server/build-files'", $vite);
         self::assertStringContainsString('"STRAPI_ADMIN_BACKEND_URL":"/"', $vite);
+        self::assertStringContainsString('const outsidePluginRoots = ' . json_encode([$releasesPath], JSON_UNESCAPED_SLASHES) . ';', $vite, 'the releases admin imports its dependencies from the project');
+        self::assertStringContainsString('plugins: [outsidePluginDepsPlugin(), react(), buildFilesPlugin()]', $vite);
 
         $ctx['strapi']->destroy();
     }

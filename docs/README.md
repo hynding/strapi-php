@@ -200,7 +200,9 @@ suites that could not load now count).
 `strapi/plugin-releases` is strapi-php's own Releases plugin, written only from Strapi's public
 documentation because `@strapi/content-releases` is Enterprise-licensed (see its README). Its
 routes, tables and permission actions (`plugin::releases.*`) are its own, so upstream's suite
-does not cover it.
+does not cover it. Its admin pages are shipped built inside the Composer package: `bin/strapi build`
+bundles the admin of any enabled Composer plugin whose `package.json` exports a built
+`./strapi-admin` file, and imports that file's dependencies from the project's `node_modules`.
 
 ## Open work
 

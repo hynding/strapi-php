@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Strapi\Cli\Node\Core;
 
 use Strapi\Cli\Cli\Utils\Logger;
+use Strapi\Core\Loaders\Plugins\GetEnabledPlugins;
 use Strapi\Core\Strapi;
 use Strapi\Utils\Primitives\Strings;
 
@@ -14,6 +15,11 @@ use Strapi\Utils\Primitives\Strings;
  * Two sources, like upstream: the npm dependencies of the project's `package.json` whose own
  * `package.json` has `strapi.kind = "plugin"` (modules, imported by name), and the local plugins
  * enabled with `{ enabled: true, resolve: './src/plugins/x' }` in `config/plugins.php`.
+ *
+ * PHP-only, a third source: an enabled Composer plugin that ships its admin already built, declared
+ * by `exports['./strapi-admin'].import` in a `package.json` beside its `composer.json`. It is
+ * bundled like a local plugin, from its path (strapi-php's own plugins, such as `releases`, have
+ * no npm package).
  *
  * @phpstan-type PluginMeta array{name: string, importName: string, type: 'local'|'module', modulePath: string, path?: string}
  */
@@ -64,6 +70,16 @@ final class Plugins
             }
         }
 
+        foreach (self::composerPluginsWithBuiltAdmin($strapi) as $name => $path) {
+            $plugins[$name] ??= [
+                'name' => $name,
+                'importName' => Strings::camelCase($name),
+                'type' => 'local',
+                'modulePath' => Files::convertSystemPathToModulePath(Files::relative($runtimeDir, $path)),
+                'path' => $path,
+            ];
+        }
+
         foreach ($userPluginsFile as $userPluginName => $userPluginConfig) {
             /**
              * Local plugins must be explicitly enabled to be registered, matching the server-side
@@ -86,6 +102,28 @@ final class Plugins
         }
 
         return $plugins;
+    }
+
+    /**
+     * The enabled Composer plugins whose `package.json` exports a built `./strapi-admin` file.
+     *
+     * @return array<string, string> plugin name => plugin directory
+     */
+    private static function composerPluginsWithBuiltAdmin(Strapi $strapi): array
+    {
+        $found = [];
+        foreach (GetEnabledPlugins::getEnabledPlugins($strapi) as $name => $plugin) {
+            $path = $plugin['pathToPlugin'] ?? null;
+            if ($path === null || !is_file($path . '/composer.json')) {
+                continue;
+            }
+            $admin = self::readJson($path . '/package.json')['exports']['./strapi-admin']['import'] ?? null;
+            if (is_string($admin) && is_file($path . '/' . ltrim($admin, './'))) {
+                $found[(string) $name] = $path;
+            }
+        }
+
+        return $found;
     }
 
     /**

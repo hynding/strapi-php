@@ -47,7 +47,28 @@ Every route needs an admin and the permission shown.
 
 Responses are `{ data }` (lists add `meta.pagination`); errors use Strapi's error body.
 
+## Admin pages
+
+The plugin ships its admin already built: `admin/dist/index.mjs`, committed, declared by
+`exports['./strapi-admin']` in `package.json`. A project gets it with the Composer package, and
+`bin/strapi build` bundles it with the rest of the admin (no npm package to install). It adds:
+
+- **Releases** in the main menu: pending releases by schedule and released ones, in two tabs;
+  New release (name, optional date, time and time zone, mode); a release's page with its entries,
+  each entry's action, readiness or outcome, Check entries again, Edit, Delete, Publish now, and
+  "New release with the skipped entries" after a partial or failed release.
+- **Settings › Releases**: the default time zone of new releases.
+- **Content Manager**: "Add to release" in an entry's actions menu and in the list view's bulk
+  actions (content types with Draft & Publish, admins with `plugin::releases.update`), and a
+  Releases panel in the edit view listing the pending releases that hold the entry.
+
+The sources are in `admin/src` (React, Strapi's public admin plugin API, `@strapi/design-system`).
+After changing them, run `npm install` and `npm run build` here and commit `admin/dist`; CI's
+`releases-admin` job runs `npm run check`, which fails when the committed file is out of date.
+
+The upstream admin still shows its own Enterprise upsell entry "Releases" (with a lightning icon)
+in Settings; it is not this plugin's.
+
 ## Not yet
 
-The admin pages come next. Audit logs and review-workflow stages are Enterprise features
-strapi-php does not have.
+Audit logs and review-workflow stages are Enterprise features strapi-php does not have.

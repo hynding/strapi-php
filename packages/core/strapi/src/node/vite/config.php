@@ -63,6 +63,8 @@ final class Config
 
         $entryHtml = self::documentHtmlTemplate();
 
+        $outsideRoots = self::pluginRootsOutsideProject($ctx);
+
         $userImport = $userConfig !== null ? "import userConfig from " . $json(self::toFileUrl($userConfig)) . ";\n" : '';
         $applyUser = $userConfig !== null ? "const resolved = typeof userConfig === 'function' ? userConfig(config) : (userConfig?.default ? userConfig.default(config) : config);\n" : "const resolved = config;\n";
 
@@ -118,6 +120,23 @@ const buildFilesPlugin = () => {
   };
 };
 
+// PHP-only: a plugin whose admin lives outside the project (one shipped inside a Composer package)
+// imports react, @strapi/* and the rest from the project, not from its own directory.
+const outsidePluginRoots = {$json($outsideRoots)};
+const outsidePluginDepsPlugin = () => ({
+  name: 'strapi-php/outside-plugin-deps',
+  enforce: 'pre',
+  resolveId(source, importer, options) {
+    if (!importer || /^[./\\0]/.test(source) || source.includes(':')) {
+      return null;
+    }
+    if (!outsidePluginRoots.some((root) => importer.startsWith(root + '/'))) {
+      return null;
+    }
+    return this.resolve(source, path.join(cwd, 'package.json'), { ...options, skipSelf: true });
+  },
+});
+
 const config = {
   root: cwd,
   base: basePath,
@@ -139,12 +158,35 @@ const config = {
   envPrefix: 'STRAPI_ADMIN_',
   optimizeDeps: { include: {$json($include)} },
   resolve: { dedupe: {$json(self::ADMIN_VITE_DEDUPE_MODULES)}, alias },
-  plugins: [react(), buildFilesPlugin()],
+  plugins: [outsidePluginDepsPlugin(), react(), buildFilesPlugin()],
 };
 
 {$applyUser}
 export default defineConfig(resolved);
 JS;
+    }
+
+    /**
+     * The directories of the admin plugins that are not inside the project.
+     *
+     * @param BuildContext $ctx
+     * @return list<string>
+     */
+    public static function pluginRootsOutsideProject(array $ctx): array
+    {
+        $cwd = rtrim(str_replace('\\', '/', $ctx['cwd']), '/') . '/';
+        $roots = [];
+        foreach ($ctx['plugins'] as $plugin) {
+            if (!is_string($plugin['path'] ?? null)) {
+                continue;
+            }
+            $path = str_replace('\\', '/', $plugin['path']);
+            if (!str_starts_with($path . '/', $cwd)) {
+                $roots[] = $path;
+            }
+        }
+
+        return $roots;
     }
 
     /** @param BuildContext $ctx */
