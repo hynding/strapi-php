@@ -149,5 +149,27 @@ return [
                 ],
             ],
         ],
+        [
+            'method' => 'POST',
+            'path' => '/:id/publish',
+            'handler' => 'release.publish',
+            'config' => [
+                'policies' => [
+                    'admin::isAuthenticatedAdmin',
+                    ['name' => 'admin::hasPermissions', 'config' => ['actions' => ['plugin::releases.publish']]],
+                ],
+            ],
+        ],
+        [
+            'method' => 'POST',
+            'path' => '/:id/skipped-release',
+            'handler' => 'release.createFromSkipped',
+            'config' => [
+                'policies' => [
+                    'admin::isAuthenticatedAdmin',
+                    ['name' => 'admin::hasPermissions', 'config' => ['actions' => ['plugin::releases.create']]],
+                ],
+            ],
+        ],
     ],
 ];

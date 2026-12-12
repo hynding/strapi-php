@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Strapi\Plugin\Releases\Utils;
 
 use Strapi\Core\Strapi;
+use Strapi\Plugin\Releases\Services\Publisher;
 use Strapi\Plugin\Releases\Services\Readiness;
 use Strapi\Plugin\Releases\Services\Release;
 use Strapi\Plugin\Releases\Services\ReleaseEntry;
@@ -33,6 +34,14 @@ final class Utils
     {
         $service = $strapi->plugin('releases')->service('readiness');
         assert($service instanceof Readiness);
+
+        return $service;
+    }
+
+    public static function publisher(Strapi $strapi): Publisher
+    {
+        $service = $strapi->plugin('releases')->service('publisher');
+        assert($service instanceof Publisher);
 
         return $service;
     }

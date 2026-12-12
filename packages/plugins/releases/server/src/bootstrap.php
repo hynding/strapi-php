@@ -6,6 +6,7 @@ namespace Strapi\Plugin\Releases;
 
 use Strapi\Admin\Services\Permission;
 use Strapi\Core\Strapi;
+use Strapi\Plugin\Releases\Utils\Utils;
 
 /** Registers the admin permission actions and the `releases.publish` webhook event. */
 final class Bootstrap
@@ -41,5 +42,15 @@ final class Bootstrap
         $permissionService->actionProvider->registerMany($actions);
 
         $strapi->get('webhookStore')->addAllowedEvent('RELEASES_PUBLISH', Constants::WEBHOOK_EVENT);
+
+        // every minute: `cron:run` from the system crontab (PHP-FPM) or `cron:run --loop` (worker)
+        $strapi->cron()->add([
+            'releases.publishScheduled' => [
+                'task' => static function () use ($strapi): void {
+                    Utils::publisher($strapi)->publishDue(new \DateTimeImmutable());
+                },
+                'options' => '0 * * * * *',
+            ],
+        ]);
     }
 }

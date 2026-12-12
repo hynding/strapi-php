@@ -120,6 +120,64 @@ final class Release
     }
 
     /**
+     * A new release, named after the original and allowing partial publishing, holding the entries
+     * a partial or failed release skipped, except those whose document or content type is gone or
+     * no longer uses Draft & Publish. The original stays as it is.
+     *
+     * @param array<string, mixed>|null $user
+     * @return array<string, mixed>
+     */
+    public function createFromSkipped(int|string $id, ?array $user): array
+    {
+        $original = $this->findOneOrFail($id);
+        if (!in_array($original['status'], [Constants::STATUS_PARTIAL, Constants::STATUS_FAILED], true)) {
+            throw new ApplicationError('Only a partial or failed release has skipped entries');
+        }
+        $skipped = array_values(array_filter(
+            $this->entries($original['id']),
+            fn (array $entry): bool => $entry['outcome'] === Constants::OUTCOME_SKIPPED && $this->documentExists($entry),
+        ));
+        $release = $this->strapi->db()->transaction(function () use ($original, $skipped, $user): array {
+            $release = $this->strapi->db()->query(Constants::RELEASE_MODEL)->create(['data' => [
+                'name' => mb_substr($original['name'] . ' - skipped entries', 0, 255),
+                'mode' => Constants::MODE_ALLOW_PARTIAL,
+                'status' => Constants::STATUS_EMPTY,
+                'createdBy' => $user['id'] ?? null,
+                'updatedBy' => $user['id'] ?? null,
+            ]]);
+            foreach ($skipped as $entry) {
+                $this->strapi->db()->query(Constants::ENTRY_MODEL)->create(['data' => [
+                    'contentType' => $entry['contentType'],
+                    'entryDocumentId' => $entry['entryDocumentId'],
+                    'locale' => $entry['locale'],
+                    'action' => $entry['action'],
+                    'isReady' => false,
+                    'release' => $release['id'],
+                ]]);
+            }
+
+            return $release;
+        });
+
+        return $this->format($this->refreshStatus($release));
+    }
+
+    /** @param array<string, mixed> $entry */
+    private function documentExists(array $entry): bool
+    {
+        $contentType = $this->strapi->contentTypes()[(string) $entry['contentType']] ?? null;
+        if ($contentType === null || !\Strapi\Utils\ContentTypes::hasDraftAndPublish($contentType)) {
+            return false;
+        }
+        $params = ['documentId' => (string) $entry['entryDocumentId']];
+        if (is_string($entry['locale'] ?? null)) {
+            $params['locale'] = $entry['locale'];
+        }
+
+        return $this->strapi->documents((string) $entry['contentType'])->findOne($params) !== null;
+    }
+
+    /**
      * Checks every entry again and stores what it found, then the release's status.
      *
      * @return array<string, mixed>

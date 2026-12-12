@@ -47,6 +47,18 @@ final class Release
         $ctx->setBody(['data' => Utils::release($this->strapi)->refresh(self::id($ctx))]);
     }
 
+    public function publish(Context $ctx): void
+    {
+        $ctx->setBody(['data' => Utils::publisher($this->strapi)->publishNow(self::id($ctx))]);
+    }
+
+    /** A new release holding the entries a partial or failed release skipped. */
+    public function createFromSkipped(Context $ctx): void
+    {
+        $ctx->setStatus(201);
+        $ctx->setBody(['data' => Utils::release($this->strapi)->createFromSkipped(self::id($ctx), self::user($ctx))]);
+    }
+
     public static function id(Context $ctx, string $name = 'id'): string
     {
         return (string) $ctx->param($name);

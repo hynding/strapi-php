@@ -27,6 +27,13 @@ final class Constants
     public const ACTION_UNPUBLISH = 'unpublish';
     public const ACTIONS = [self::ACTION_PUBLISH, self::ACTION_UNPUBLISH];
 
+    public const OUTCOME_PUBLISHED = 'published';
+    public const OUTCOME_UNPUBLISHED = 'unpublished';
+    public const OUTCOME_SKIPPED = 'skipped';
+
+    /** A scheduled release still goes this long after its time (a server that was down, a late cron). */
+    public const SCHEDULE_GRACE_SECONDS = 300;
+
     public const REASON_VALIDATION_ERROR = 'validation-error';
     public const REASON_ERROR = 'error';
     public const REASON_WAITING = 'waiting';

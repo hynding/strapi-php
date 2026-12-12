@@ -105,7 +105,7 @@ final class Readiness
         return ['isReady' => true, 'reason' => null, 'detail' => null];
     }
 
-    private static function describe(ValidationError $error): string
+    public static function describe(ValidationError $error): string
     {
         $errors = $error->details['errors'] ?? null;
         if (!is_array($errors) || $errors === []) {
