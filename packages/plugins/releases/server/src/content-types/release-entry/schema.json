@@ -1,0 +1,58 @@
+{
+  "info": {
+    "singularName": "release-entry",
+    "pluralName": "release-entries",
+    "collectionName": "strapi_php_release_entries",
+    "displayName": "Release entry"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {
+    "content-manager": {
+      "visible": false
+    },
+    "content-type-builder": {
+      "visible": false
+    }
+  },
+  "attributes": {
+    "contentType": {
+      "type": "string",
+      "required": true
+    },
+    "entryDocumentId": {
+      "type": "string",
+      "required": true
+    },
+    "locale": {
+      "type": "string"
+    },
+    "action": {
+      "type": "enumeration",
+      "enum": ["publish", "unpublish"],
+      "required": true
+    },
+    "isReady": {
+      "type": "boolean",
+      "default": false
+    },
+    "reason": {
+      "type": "enumeration",
+      "enum": ["validation-error", "error", "waiting", "server-unavailable"]
+    },
+    "detail": {
+      "type": "text"
+    },
+    "outcome": {
+      "type": "enumeration",
+      "enum": ["published", "unpublished", "skipped"]
+    },
+    "release": {
+      "type": "relation",
+      "relation": "manyToOne",
+      "target": "plugin::releases.release",
+      "inversedBy": "entries"
+    }
+  }
+}

@@ -157,6 +157,24 @@ final class TransactionContext
         }
     }
 
+    /**
+     * PHP-only, for `Database::savepoint()`: how many commit callbacks the current transaction holds,
+     * and dropping those registered after that mark (work a rolled-back savepoint undid must not
+     * announce itself when the transaction commits).
+     */
+    public static function commitCallbackMark(): int
+    {
+        return count(self::store()['commitCallbacks'] ?? []);
+    }
+
+    public static function dropCommitCallbacksAfter(int $mark): void
+    {
+        $idx = array_key_last(self::$stack);
+        if ($idx !== null) {
+            self::$stack[$idx]['commitCallbacks'] = array_slice(self::$stack[$idx]['commitCallbacks'], 0, $mark);
+        }
+    }
+
     /** @return array<string, mixed>|null */
     private static function store(): ?array
     {

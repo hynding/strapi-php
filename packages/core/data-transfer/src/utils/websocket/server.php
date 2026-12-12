@@ -50,6 +50,21 @@ final class Server
         $this->running = false;
     }
 
+    private function isRunning(): bool
+    {
+        return $this->running;
+    }
+
+    /** @return resource */
+    private function listeningSocket(): mixed
+    {
+        if (!is_resource($this->server)) {
+            throw new \RuntimeException('The server is not listening');
+        }
+
+        return $this->server;
+    }
+
     /**
      * Accept and serve connections until {@see self::stop()} is called.
      *
@@ -60,14 +75,12 @@ final class Server
         if ($this->server === null) {
             $this->listen();
         }
-        $listening = $this->server;
-        if ($listening === null) {
-            throw new \RuntimeException('The server is not listening');
-        }
+        $listening = $this->listeningSocket();
 
         $this->running = true;
 
-        while ($this->running) {
+        // read through a method: stop() (a signal handler, or the handler itself) clears it mid-loop
+        while ($this->isRunning()) {
             $read = [$listening];
             $write = null;
             $except = null;

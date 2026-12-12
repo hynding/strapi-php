@@ -155,7 +155,7 @@ final class CommonValidators
         $aSubject = is_array($a) ? ($a['subject'] ?? null) : null;
         $bSubject = is_array($b) ? ($b['subject'] ?? null) : null;
 
-        return $aAction === $bAction && ($aSubject === $bSubject || ($aSubject === null && $bSubject === null));
+        return $aAction === $bAction && $aSubject === $bSubject;
     }
 
     private static function checkNoDuplicatedPermissions(mixed $permissions): bool

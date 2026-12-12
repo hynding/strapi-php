@@ -92,3 +92,20 @@ jobs:
       - run: npm run build
       # the same fixtures run against strapi-php in the php job (composer test)
       - run: npm run test:conformance
+
+  releases-admin:
+    name: releases plugin admin (built file in sync)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: packages/plugins/releases
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: packages/plugins/releases/package-lock.json
+      - run: npm ci
+      # admin/dist/index.mjs is committed (projects get it through Composer): it must match admin/src
+      - run: npm run check
