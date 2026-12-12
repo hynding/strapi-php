@@ -39,6 +39,8 @@ use Strapi\Types\Schema\Schema;
  */
 final class Database implements DatabaseContract
 {
+    private int $savepointCount = 0;
+
     public DbalConnection $connection;
 
     public Dialect $dialect;
@@ -217,6 +219,31 @@ final class Database implements DatabaseContract
                 throw $error;
             }
         });
+    }
+
+    /**
+     * PHP-only: run `$cb` inside a savepoint of the current transaction. When it throws, only its own
+     * work is rolled back (and the events it queued for the commit are dropped); the transaction goes
+     * on. Upstream has no equivalent: Knex nests transactions as savepoints, this layer does not.
+     */
+    public function savepoint(callable $cb): mixed
+    {
+        if (TransactionContext::get() === null) {
+            throw new \LogicException('savepoint() needs an open transaction: call it inside transaction()');
+        }
+        $name = 'strapi_savepoint_' . ++$this->savepointCount;
+        $mark = TransactionContext::commitCallbackMark();
+        $this->connection->createSavepoint($name);
+        try {
+            $result = $cb();
+        } catch (\Throwable $error) {
+            $this->connection->rollbackSavepoint($name);
+            TransactionContext::dropCommitCallbacksAfter($mark);
+            throw $error;
+        }
+        $this->connection->releaseSavepoint($name);
+
+        return $result;
     }
 
     public function getSchemaName(): ?string

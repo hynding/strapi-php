@@ -197,6 +197,11 @@ Every non-Enterprise upstream package is ported (see the root README's table and
 3,358 of 3,403 tests pass (98.7%) at 5.56.0 (3,183 of 3,389 before the 2026-10 fixes below; three
 suites that could not load now count).
 
+`strapi/plugin-releases` is strapi-php's own Releases plugin, written only from Strapi's public
+documentation because `@strapi/content-releases` is Enterprise-licensed (see its README). Its
+routes, tables and permission actions (`plugin::releases.*`) are its own, so upstream's suite
+does not cover it.
+
 ## Open work
 
 Ordered by tests unlocked per effort. Counts are from a full `npm test` run; rerun it before

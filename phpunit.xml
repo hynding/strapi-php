@@ -19,6 +19,7 @@
         <testsuite name="provider-upload-aws-s3"><directory>packages/providers/upload-aws-s3/tests</directory></testsuite>
         <testsuite name="provider-upload-cloudinary"><directory>packages/providers/upload-cloudinary/tests</directory></testsuite>
         <testsuite name="i18n"><directory>packages/plugins/i18n/tests</directory></testsuite>
+        <testsuite name="releases"><directory>packages/plugins/releases/tests</directory></testsuite>
         <testsuite name="email"><directory>packages/core/email/tests</directory></testsuite>
         <testsuite name="provider-email-sendmail"><directory>packages/providers/email-sendmail/tests</directory></testsuite>
         <testsuite name="provider-email-nodemailer"><directory>packages/providers/email-nodemailer/tests</directory></testsuite>

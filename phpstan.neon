@@ -19,6 +19,7 @@ parameters:
         - packages/providers/upload-aws-s3/src
         - packages/providers/upload-cloudinary/src
         - packages/plugins/i18n/server/src
+        - packages/plugins/releases/server/src
         - packages/plugins/users-permissions/server/src
         - packages/plugins/graphql/server/src
         - packages/plugins/color-picker/server/src
