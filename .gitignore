@@ -5,6 +5,12 @@
 **/node_modules/
 /composer.lock
 /examples/*/.env
+
+# Environment variants (.env.local, .env.production, ...) anywhere; templates stay tracked
+.env.*
+!.env.example
+!.env.*.example
+
 /examples/*/.tmp/
 /examples/*/.strapi/
 /examples/*/dist/
