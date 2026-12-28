@@ -60,14 +60,14 @@ final class Server
         if ($this->server === null) {
             $this->listen();
         }
-        $listening = $this->server;
+        $listening = $this->listeningSocket();
         if ($listening === null) {
             throw new \RuntimeException('The server is not listening');
         }
 
         $this->running = true;
 
-        while ($this->running) {
+        while ($this->isRunning()) {
             $read = [$listening];
             $write = null;
             $except = null;
@@ -216,5 +216,17 @@ final class Server
     private static function writeRaw(mixed $socket, int $status, string $reason): void
     {
         @fwrite($socket, "HTTP/1.1 {$status} {$reason}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    }
+
+    /** Read through a method so static analysis does not keep the value narrowed across listen() and handler calls. */
+    private function listeningSocket(): mixed
+    {
+        return $this->server;
+    }
+
+    /** stop() can be called from inside the handler, so the loop re-reads the flag every turn. */
+    private function isRunning(): bool
+    {
+        return $this->running;
     }
 }
