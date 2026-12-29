@@ -49,7 +49,7 @@ class Hook
             return false;
         }
 
-        // string and [object, method] callables compare by value
-        return is_array($a) && is_array($b) ? $a === $b : (is_string($a) && is_string($b) && $a === $b);
+        // string and [object, method] callables compare by value, which `===` above already did
+        return false;
     }
 }

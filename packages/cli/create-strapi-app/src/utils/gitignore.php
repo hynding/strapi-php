@@ -6,7 +6,7 @@ namespace Strapi\CreateStrapiApp\Utils;
 
 /**
  * Port of packages/cli/create-strapi-app/src/utils/gitignore.ts, plus a "PHP" section (Composer's
- * `vendor`, PHPUnit and php-cs-fixer caches).
+ * `vendor`, PHPUnit and php-cs-fixer caches) and `.env.*` variants (`.env.example` stays tracked).
  */
 final class Gitignore
 {
@@ -144,6 +144,9 @@ final class Gitignore
         ############################
 
         .env
+        .env.*
+        !.env.example
+        !.env.*.example
         license.txt
         exports
         .strapi
