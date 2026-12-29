@@ -945,6 +945,19 @@ final class Builder
         return is_array($wrapping) ? array_values(array_filter($wrapping, 'is_string')) : [];
     }
 
+    /** Applies one wrapping kind (list or non-null) to a resolved type. */
+    private static function wrapType(string $kind, Type $type): Type
+    {
+        if ($kind === WrappedTypeDef::LIST) {
+            return new ListOfType($type);
+        }
+        if ($type instanceof NullableType) {
+            return new NonNull($type);
+        }
+
+        return $type;
+    }
+
     /** @param list<string> $chainWrapping */
     private function resolveTypeRef(mixed $typeRef, array $chainWrapping = []): Type
     {
@@ -965,11 +978,7 @@ final class Builder
         }
 
         foreach (self::finalizeWrapping($wrapping, $chainWrapping) as $kind) {
-            if ($kind === WrappedTypeDef::LIST) {
-                $type = new ListOfType($type);
-            } elseif ($type instanceof Type && $type instanceof NullableType) {
-                $type = new NonNull($type);
-            }
+            $type = self::wrapType($kind, $type);
         }
 
         return $type;

@@ -42,7 +42,14 @@ class Hook
 
     private static function sameCallable(callable $a, callable $b): bool
     {
-        // closures compare by identity; string and [object, method] callables by value, which === does
-        return $a === $b;
+        if ($a === $b) {
+            return true;
+        }
+        if ($a instanceof \Closure || $b instanceof \Closure) {
+            return false;
+        }
+
+        // string and [object, method] callables compare by value, which `===` above already did
+        return false;
     }
 }

@@ -50,21 +50,6 @@ final class Server
         $this->running = false;
     }
 
-    private function isRunning(): bool
-    {
-        return $this->running;
-    }
-
-    /** @return resource */
-    private function listeningSocket(): mixed
-    {
-        if (!is_resource($this->server)) {
-            throw new \RuntimeException('The server is not listening');
-        }
-
-        return $this->server;
-    }
-
     /**
      * Accept and serve connections until {@see self::stop()} is called.
      *
@@ -76,10 +61,12 @@ final class Server
             $this->listen();
         }
         $listening = $this->listeningSocket();
+        if ($listening === null) {
+            throw new \RuntimeException('The server is not listening');
+        }
 
         $this->running = true;
 
-        // read through a method: stop() (a signal handler, or the handler itself) clears it mid-loop
         while ($this->isRunning()) {
             $read = [$listening];
             $write = null;
@@ -229,5 +216,17 @@ final class Server
     private static function writeRaw(mixed $socket, int $status, string $reason): void
     {
         @fwrite($socket, "HTTP/1.1 {$status} {$reason}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    }
+
+    /** Read through a method so static analysis does not keep the value narrowed across listen() and handler calls. */
+    private function listeningSocket(): mixed
+    {
+        return $this->server;
+    }
+
+    /** stop() can be called from inside the handler, so the loop re-reads the flag every turn. */
+    private function isRunning(): bool
+    {
+        return $this->running;
     }
 }

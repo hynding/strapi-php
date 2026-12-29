@@ -4,3 +4,4 @@ tests/php/app/.strapi/
 /dist/
 /node_modules/
 tests/php/app/.env
+tests/php/app/.env.*
