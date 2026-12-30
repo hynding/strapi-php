@@ -10,6 +10,17 @@ use Strapi\Utils\Errors\ValidationError;
 /** Reads and checks the fields of a request body, failing with a located ValidationError. */
 final class Values
 {
+    /**
+     * The zones browsers built on ICU report and list by their older name. Listed here because PHP
+     * knows them only where the system does: Debian and Ubuntu keep them in `tzdata-legacy`.
+     */
+    private const BROWSER_TIMEZONES = [
+        'Africa/Asmera', 'America/Buenos_Aires', 'America/Catamarca', 'America/Coral_Harbour', 'America/Cordoba',
+        'America/Godthab', 'America/Indianapolis', 'America/Jujuy', 'America/Louisville', 'America/Mendoza',
+        'Asia/Calcutta', 'Asia/Katmandu', 'Asia/Rangoon', 'Asia/Saigon', 'Atlantic/Faeroe', 'Europe/Kiev',
+        'Pacific/Enderbury', 'Pacific/Ponape', 'Pacific/Truk',
+    ];
+
     /** @param array<string, mixed> $input */
     public static function name(array $input): string
     {
@@ -38,15 +49,10 @@ final class Values
         return $timezone;
     }
 
-    /**
-     * A current IANA name, or an older one that is still an alias (`Asia/Calcutta`, `Europe/Kiev`):
-     * browsers report and list some zones by those. The older list also holds a few entries that
-     * are no zone to a browser (`localtime`, `Factory`), none of them written `Area/Place`.
-     */
+    /** A current IANA name, or an older one that a browser would send. */
     private static function isTimezone(string $name): bool
     {
-        return in_array($name, \DateTimeZone::listIdentifiers(), true)
-            || (str_contains($name, '/') && in_array($name, \DateTimeZone::listIdentifiers(\DateTimeZone::ALL_WITH_BC), true));
+        return in_array($name, \DateTimeZone::listIdentifiers(), true) || in_array($name, self::BROWSER_TIMEZONES, true);
     }
 
     /**
