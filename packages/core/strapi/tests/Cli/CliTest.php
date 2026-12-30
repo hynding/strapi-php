@@ -163,8 +163,9 @@ final class CliTest extends TestCase
 
         $output = new BufferedOutput();
         self::assertSame(0, $application->run(new ArrayInput(['command' => 'cron:run']), $output));
-        // the upload plugin registers its weekly metrics job (`uploadWeekly`), scheduled 15s from boot
-        self::assertMatchesRegularExpression('/Ran [01] cron job\(s\)/', $output->fetch());
+        // the upload plugin registers its weekly metrics job (`uploadWeekly`), scheduled 15s from boot,
+        // and the releases plugin one every minute (`releases.publishScheduled`)
+        self::assertMatchesRegularExpression('/Ran [0-2] cron job\(s\)/', $output->fetch());
 
         $output = new BufferedOutput();
         self::assertSame(0, $application->run(new ArrayInput(['command' => 'migrations:run']), $output));

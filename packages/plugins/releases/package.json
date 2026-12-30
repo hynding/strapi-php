@@ -1,0 +1,19 @@
+{
+  "name": "@strapi-php/plugin-releases-admin",
+  "private": true,
+  "description": "Admin pages of strapi-php's Releases plugin. The built file (admin/dist) is committed: strapi-php projects get it with the Composer package, and bin/strapi build bundles it.",
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    "./strapi-admin": {
+      "import": "./admin/dist/index.mjs"
+    }
+  },
+  "scripts": {
+    "build": "node admin/build.mjs",
+    "check": "node admin/build.mjs --check"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

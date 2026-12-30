@@ -1,0 +1,40 @@
+{
+    "name": "strapi/plugin-releases",
+    "description": "Releases: publish and unpublish entries together, now or on a schedule (strapi-php's own plugin, written from Strapi's public documentation; not a port of the Enterprise @strapi/content-releases)",
+    "type": "library",
+    "license": "MIT",
+    "version": "5.56.0-beta.1",
+    "homepage": "https://github.com/hynding/strapi-php",
+    "require": {
+        "php": ">=8.3",
+        "strapi/core": "self.version",
+        "strapi/utils": "self.version",
+        "strapi/types": "self.version",
+        "strapi/admin": "self.version",
+        "strapi/content-manager": "self.version"
+    },
+    "extra": {
+        "strapi": {
+            "status": "strapi-php",
+            "compatibleWith": "5.x",
+            "kind": "plugin",
+            "name": "releases",
+            "displayName": "Releases",
+            "description": "Publish and unpublish entries together, now or on a schedule.",
+            "namespace": "Strapi\\Plugin\\Releases",
+            "server": "strapi-server.php"
+        }
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true,
+    "autoload": {
+        "classmap": [
+            "server/src/"
+        ]
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Strapi\\Plugin\\Releases\\Tests\\": "tests/"
+        }
+    }
+}
