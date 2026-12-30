@@ -112,6 +112,7 @@ final class ReleasesApiTest extends TestCase
             [['name' => ''], 'name', 'name is a required field'],
             [['name' => 'x', 'mode' => 'sometimes'], 'mode', 'mode must be one of: all-required, allow-partial'],
             [['name' => 'x', 'timezone' => 'Mars/Olympus'], 'timezone', 'timezone must be an IANA time zone, such as Europe/Paris'],
+            [['name' => 'x', 'timezone' => 'localtime'], 'timezone', 'timezone must be an IANA time zone, such as Europe/Paris'],
             [['name' => 'x', 'scheduledAt' => 'tomorrow'], 'scheduledAt', 'scheduledAt must be a date and time, such as 2026-12-24T09:00:00.000Z'],
             [['name' => 'x', 'scheduledAt' => '2020-01-01T00:00:00.000Z'], 'scheduledAt', 'scheduledAt must be in the future'],
         ] as [$body, $path, $message]) {
@@ -131,6 +132,11 @@ final class ReleasesApiTest extends TestCase
         $release = self::release(['name' => 'Scheduled', 'scheduledAt' => $at, 'timezone' => 'Europe/Paris']);
         self::assertSame($utc, $release['scheduledAt']);
         self::assertSame('Europe/Paris', $release['timezone']);
+
+        // browsers still report some zones by their older name
+        foreach (['Asia/Calcutta', 'Europe/Kiev', 'America/Buenos_Aires', 'Asia/Saigon'] as $timezone) {
+            self::assertSame($timezone, self::release(['name' => 'Older zone name', 'scheduledAt' => $at, 'timezone' => $timezone])['timezone']);
+        }
 
         self::assertSame(200, self::call('PUT', '/releases/settings', ['defaultTimezone' => 'America/New_York'])[0]);
         self::assertSame('America/New_York', self::release(['name' => 'Default zone', 'scheduledAt' => $at])['timezone']);

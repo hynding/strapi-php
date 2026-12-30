@@ -48,6 +48,33 @@ final class SavepointTest extends TestCase
         self::assertSame(['kept'], $committed);
     }
 
+    public function testTheOriginalErrorSurfacesWhenTheDatabaseAlreadyEndedTheTransaction(): void
+    {
+        $db = GetstartedDatabase::create();
+        $db->schema->sync();
+        $caught = null;
+
+        try {
+            $db->transaction(static function () use ($db, &$caught): void {
+                try {
+                    $db->savepoint(static function () use ($db): void {
+                        // as MySQL does on a deadlock: the whole transaction is gone, savepoints included
+                        $db->connection->executeStatement('ROLLBACK');
+                        throw new \RuntimeException('deadlock');
+                    });
+                } catch (\Throwable $error) {
+                    $caught = $error;
+                    throw $error;
+                }
+            });
+        } catch (\Throwable) {
+            // how the connection reports the lost transaction is the driver's business
+        }
+
+        self::assertInstanceOf(\RuntimeException::class, $caught);
+        self::assertSame('deadlock', $caught->getMessage());
+    }
+
     public function testASavepointNeedsATransaction(): void
     {
         $this->expectException(\LogicException::class);

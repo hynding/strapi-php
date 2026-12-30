@@ -6,8 +6,11 @@ namespace Strapi\Plugin\Releases\Tests;
 
 require_once __DIR__ . '/ReleasesTestApp.php';
 
+use Doctrine\DBAL\Driver\Exception as DriverException;
+use Doctrine\DBAL\Exception\DeadlockException;
 use PHPUnit\Framework\TestCase;
 use Strapi\Core\Strapi;
+use Strapi\Database\Lifecycles\Event;
 use Strapi\Plugin\Releases\Utils\Utils;
 
 /** Publishing a release, now or on its schedule, in both modes, and the `releases.publish` event. */
@@ -253,6 +256,99 @@ final class PublishingTest extends TestCase
         [$status, $json] = self::call('POST', "/releases/{$late['id']}/publish");
         self::assertSame(200, $status);
         self::assertSame('failed', $json['data']['status'], 'past the five minutes, publishing by hand fails it too');
+    }
+
+    public function testACheckThatStartedBeforeAPublishDoesNotReopenTheRelease(): void
+    {
+        $article = self::article(['title' => 'Two clicks']);
+        $release = self::releaseWith([['api::article.article', $article, 'publish']]);
+        // what a second request read just before the first one published
+        $stale = Utils::release(self::strapi())->findOneOrFail($release['id']);
+
+        self::assertSame('done', self::call('POST', "/releases/{$release['id']}/publish")[1]['data']['status']);
+        self::assertSame('done', Utils::release(self::strapi())->refreshStatus($stale)['status']);
+
+        $read = self::call('GET', "/releases/{$release['id']}")[1]['data'];
+        self::assertSame('done', $read['status']);
+        self::assertNotNull($read['releasedAt']);
+        self::assertSame(['published'], array_column(self::entries($release['id']), 'outcome'));
+    }
+
+    public function testAnInterruptedPublishChangesNothingAndCanBeTriedAgain(): void
+    {
+        foreach (['admin', 'scheduler'] as $origin) {
+            $article = self::article(['title' => "Interrupted by {$origin}"]);
+            $release = self::releaseWith([['api::article.article', $article, 'publish']]);
+            if ($origin === 'scheduler') {
+                self::schedule($release['id'], '-1 minute');
+            }
+            $publish = static fn () => $origin === 'admin'
+                ? Utils::publisher(self::strapi())->publishNow($release['id'])
+                : Utils::publisher(self::strapi())->publishDue(new \DateTimeImmutable());
+
+            // the server goes away after the entries were published, before the outcome is stored
+            $restart = self::strapi()->db()->lifecycles->subscribe([
+                'models' => ['plugin::releases.release'],
+                'beforeUpdate' => static function (Event $event): void {
+                    if (($event->params['data']['status'] ?? null) === 'done') {
+                        throw new \RuntimeException('the server stopped');
+                    }
+                },
+            ]);
+            try {
+                $publish();
+                self::fail('the publish is interrupted');
+            } catch (\RuntimeException $error) {
+                self::assertSame('the server stopped', $error->getMessage());
+            } finally {
+                $restart();
+            }
+
+            $read = self::call('GET', "/releases/{$release['id']}")[1]['data'];
+            self::assertSame('ready', $read['status'], $origin);
+            self::assertNull($read['releasedAt'], $origin);
+            self::assertFalse(self::isPublished('api::article.article', $article), $origin);
+            self::assertSame([], self::eventNames(), $origin);
+
+            $publish();
+            self::assertSame('done', self::call('GET', "/releases/{$release['id']}")[1]['data']['status'], $origin);
+            self::assertTrue(self::isPublished('api::article.article', $article), $origin);
+        }
+    }
+
+    public function testADatabaseConflictPublishesNothingInEitherMode(): void
+    {
+        foreach (['all-required', 'allow-partial'] as $mode) {
+            $first = self::article(['title' => "Before the conflict, {$mode}"]);
+            $second = self::article(['title' => "Conflict, {$mode}"]);
+            $release = self::releaseWith([['api::article.article', $first, 'publish'], ['api::article.article', $second, 'publish']], ['mode' => $mode]);
+            self::schedule($release['id'], '-1 minute');
+
+            $stop = self::strapi()->db()->lifecycles->subscribe([
+                'models' => ['api::article.article'],
+                'beforeCreate' => static function (Event $event) use ($mode): void {
+                    if (($event->params['data']['title'] ?? null) === "Conflict, {$mode}") {
+                        throw new DeadlockException(new class ('deadlock') extends \Exception implements DriverException {
+                            public function getSQLState(): ?string
+                            {
+                                return '40001';
+                            }
+                        }, null);
+                    }
+                },
+            ]);
+            try {
+                self::assertSame([$release['id']], Utils::publisher(self::strapi())->publishDue(new \DateTimeImmutable()));
+            } finally {
+                $stop();
+            }
+
+            self::assertSame('failed', self::call('GET', "/releases/{$release['id']}")[1]['data']['status'], $mode);
+            self::assertSame(['error', 'error'], array_column(self::entries($release['id']), 'reason'), $mode);
+            self::assertFalse(self::isPublished('api::article.article', $first), $mode);
+            self::assertSame(['releases.publish'], self::eventNames(), $mode);
+            self::$events = [];
+        }
     }
 
     public function testPublishingNeedsThePublishPermission(): void
