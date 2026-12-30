@@ -35,51 +35,57 @@ final class ReleaseEntry
      */
     public function add(int|string $releaseId, array $inputs, callable $canPublish): array
     {
-        $release = Utils::release($this->strapi)->findOneOrFail($releaseId);
-        Release::assertPending($release, 'changed');
-        if ($inputs === []) {
-            throw Values::invalid('entries', 'entries must hold one entry at least');
-        }
-        $entries = array_map(
-            fn (mixed $input, int $index): array => $this->readEntry(is_array($input) ? $input : [], count($inputs) > 1 ? "entries.{$index}" : '', $canPublish),
-            $inputs,
-            array_keys($inputs),
-        );
-        $this->assertNotInRelease($release['id'], $entries);
+        $releases = Utils::release($this->strapi);
+        $created = $releases->whilePending($releaseId, 'changed', function (array $release) use ($inputs, $canPublish, $releases): array {
+            if ($inputs === []) {
+                throw Values::invalid('entries', 'entries must hold one entry at least');
+            }
+            $entries = array_map(
+                fn (mixed $input, int $index): array => $this->readEntry(is_array($input) ? $input : [], count($inputs) > 1 ? "entries.{$index}" : '', $canPublish),
+                $inputs,
+                array_keys($inputs),
+            );
+            $this->assertNotInRelease($release['id'], $entries);
+            $created = array_map(
+                fn (array $entry): array => $this->strapi->db()->query(Constants::ENTRY_MODEL)->create([
+                    'data' => [...$entry, 'release' => $release['id'], 'isReady' => false],
+                ]),
+                $entries,
+            );
+            $releases->refreshStatus($release);
 
-        $created = $this->strapi->db()->transaction(fn (): array => array_map(
-            fn (array $entry): array => $this->strapi->db()->query(Constants::ENTRY_MODEL)->create([
-                'data' => [...$entry, 'release' => $release['id'], 'isReady' => false],
-            ]),
-            $entries,
-        ));
-        Utils::release($this->strapi)->refreshStatus($release);
+            return $created;
+        });
 
-        return array_values(array_map(fn (array $entry): array => $this->format($this->findOneOrFail($release['id'], $entry['id'])), $created));
+        return array_values(array_map(fn (array $entry): array => $this->format($this->findOneOrFail($releaseId, $entry['id'])), $created));
     }
 
     /** @return array<string, mixed> */
     public function updateAction(int|string $releaseId, int|string $entryId, string $action): array
     {
-        $release = Utils::release($this->strapi)->findOneOrFail($releaseId);
-        Release::assertPending($release, 'changed');
-        $entry = $this->findOneOrFail($release['id'], $entryId);
-        $this->strapi->db()->query(Constants::ENTRY_MODEL)->update(['where' => ['id' => $entry['id']], 'data' => ['action' => $action]]);
-        Utils::release($this->strapi)->refreshStatus($release);
+        $releases = Utils::release($this->strapi);
+        $releases->whilePending($releaseId, 'changed', function (array $release) use ($entryId, $action, $releases): void {
+            $entry = $this->findOneOrFail($release['id'], $entryId);
+            $this->strapi->db()->query(Constants::ENTRY_MODEL)->update(['where' => ['id' => $entry['id']], 'data' => ['action' => $action]]);
+            $releases->refreshStatus($release);
+        });
 
-        return $this->format($this->findOneOrFail($release['id'], $entryId));
+        return $this->format($this->findOneOrFail($releaseId, $entryId));
     }
 
     /** @return array<string, mixed> */
     public function remove(int|string $releaseId, int|string $entryId): array
     {
-        $release = Utils::release($this->strapi)->findOneOrFail($releaseId);
-        Release::assertPending($release, 'changed');
-        $entry = $this->findOneOrFail($release['id'], $entryId);
-        $this->strapi->db()->query(Constants::ENTRY_MODEL)->delete(['where' => ['id' => $entry['id']]]);
-        Utils::release($this->strapi)->refreshStatus($release);
+        $releases = Utils::release($this->strapi);
+        $removed = $releases->whilePending($releaseId, 'changed', function (array $release) use ($entryId, $releases): array {
+            $entry = $this->findOneOrFail($release['id'], $entryId);
+            $this->strapi->db()->query(Constants::ENTRY_MODEL)->delete(['where' => ['id' => $entry['id']]]);
+            $releases->refreshStatus($release);
 
-        return $this->format($entry);
+            return $entry;
+        });
+
+        return $this->format($removed);
     }
 
     /** @return list<array<string, mixed>> */

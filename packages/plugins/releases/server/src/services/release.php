@@ -65,6 +65,42 @@ final class Release
     }
 
     /**
+     * Runs `$work` on a pending release, in one transaction that holds the release's row. Whatever
+     * changes a release goes through here, so two requests on the same one (or a request and the
+     * scheduler) take turns: the second sees what the first did, and is refused if that released it.
+     * When `$work` throws, or the server stops, nothing of it is kept.
+     *
+     * @template T
+     * @param callable(ReleaseRow): T $work given the release as it is once its row is held
+     * @return T
+     */
+    public function whilePending(int|string $id, string $verb, callable $work): mixed
+    {
+        return $this->strapi->db()->transaction(function () use ($id, $verb, $work): mixed {
+            $release = $this->hold($id);
+            self::assertPending($release, $verb);
+
+            return $work($release);
+        });
+    }
+
+    /**
+     * Takes the release's row for the rest of the transaction, then reads it. The write comes first:
+     * it is what waits for another transaction, on SQLite (which has no `FOR UPDATE`) too.
+     *
+     * @return ReleaseRow
+     */
+    private function hold(int|string $id): array
+    {
+        $this->strapi->db()->query(Constants::RELEASE_MODEL)->updateMany([
+            'where' => ['id' => $id],
+            'data' => ['updatedAt' => new \DateTimeImmutable()],
+        ]);
+
+        return $this->findOneOrFail($id);
+    }
+
+    /**
      * @param array<string, mixed> $input
      * @param array<string, mixed>|null $user the admin creating it
      * @return array<string, mixed>
@@ -90,14 +126,14 @@ final class Release
      */
     public function update(int|string $id, array $input, ?array $user): array
     {
-        $release = $this->findOneOrFail($id);
-        self::assertPending($release, 'edited');
-        $updated = $this->strapi->db()->query(Constants::RELEASE_MODEL)->update([
-            'where' => ['id' => $release['id']],
-            'data' => [...$this->scheduleAndFields($input), 'updatedBy' => $user['id'] ?? null],
-        ]);
+        return $this->format($this->whilePending($id, 'edited', function (array $release) use ($input, $user): array {
+            $this->strapi->db()->query(Constants::RELEASE_MODEL)->update([
+                'where' => ['id' => $release['id']],
+                'data' => [...$this->scheduleAndFields($input), 'updatedBy' => $user['id'] ?? null],
+            ]);
 
-        return $this->format($this->refreshStatus($updated ?? $release));
+            return $this->refreshStatus($release);
+        }));
     }
 
     /**
@@ -107,13 +143,15 @@ final class Release
      */
     public function delete(int|string $id): array
     {
-        $release = $this->findOneOrFail($id);
-        if (in_array($release['status'], [Constants::STATUS_DONE, Constants::STATUS_PARTIAL], true)) {
-            throw new ApplicationError('A published release cannot be deleted');
-        }
-        $this->strapi->db()->transaction(function () use ($release): void {
+        $release = $this->strapi->db()->transaction(function () use ($id): array {
+            $release = $this->hold($id);
+            if (in_array($release['status'], [Constants::STATUS_DONE, Constants::STATUS_PARTIAL], true)) {
+                throw new ApplicationError('A published release cannot be deleted');
+            }
             $this->strapi->db()->query(Constants::ENTRY_MODEL)->deleteMany(['where' => ['release' => ['id' => $release['id']]]]);
             $this->strapi->db()->query(Constants::RELEASE_MODEL)->delete(['where' => ['id' => $release['id']]]);
+
+            return $release;
         });
 
         return $this->format($release);
@@ -184,35 +222,38 @@ final class Release
      */
     public function refresh(int|string $id): array
     {
-        $release = $this->findOneOrFail($id);
-        self::assertPending($release, 'refreshed');
-
-        return $this->format($this->refreshStatus($release));
+        return $this->format($this->whilePending($id, 'refreshed', $this->refreshStatus(...)));
     }
 
     /**
+     * Checks the entries of the release as it is stored now, whatever `$release` was read as: one
+     * that was released since is returned untouched.
+     *
      * @param ReleaseRow $release
      * @return ReleaseRow
      */
     public function refreshStatus(array $release): array
     {
-        if (!in_array($release['status'], Constants::PENDING_STATUSES, true)) {
-            return $release;
-        }
-        $entries = $this->entries($release['id']);
-        $checks = Utils::readiness($this->strapi)->check($entries);
-        foreach ($entries as $entry) {
-            $check = $checks[$entry['id']] ?? null;
-            if ($check !== null) {
-                $this->strapi->db()->query(Constants::ENTRY_MODEL)->update(['where' => ['id' => $entry['id']], 'data' => $check]);
+        return $this->strapi->db()->transaction(function () use ($release): array {
+            $release = $this->hold($release['id']);
+            if (!in_array($release['status'], Constants::PENDING_STATUSES, true)) {
+                return $release;
             }
-        }
-        $status = self::statusOf((string) $release['mode'], array_values($checks));
+            $entries = $this->entries($release['id']);
+            $checks = Utils::readiness($this->strapi)->check($entries);
+            foreach ($entries as $entry) {
+                $check = $checks[$entry['id']] ?? null;
+                if ($check !== null) {
+                    $this->strapi->db()->query(Constants::ENTRY_MODEL)->update(['where' => ['id' => $entry['id']], 'data' => $check]);
+                }
+            }
+            $status = self::statusOf((string) $release['mode'], array_values($checks));
 
-        return $this->strapi->db()->query(Constants::RELEASE_MODEL)->update([
-            'where' => ['id' => $release['id']],
-            'data' => ['status' => $status],
-        ]) ?? $release;
+            return $this->strapi->db()->query(Constants::RELEASE_MODEL)->update([
+                'where' => ['id' => $release['id']],
+                'data' => ['status' => $status],
+            ]) ?? $release;
+        });
     }
 
     /**

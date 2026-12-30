@@ -237,7 +237,12 @@ final class Database implements DatabaseContract
         try {
             $result = $cb();
         } catch (\Throwable $error) {
-            $this->connection->rollbackSavepoint($name);
+            try {
+                $this->connection->rollbackSavepoint($name);
+            } catch (\Throwable) {
+                // the database ended the transaction itself (MySQL does on a deadlock), so there is
+                // nothing left to undo: `$error` says why, and must not be hidden
+            }
             TransactionContext::dropCommitCallbacksAfter($mark);
             throw $error;
         }

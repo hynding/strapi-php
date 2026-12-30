@@ -13,9 +13,10 @@ use Strapi\Utils\Errors\ApplicationError;
 use Strapi\Utils\Errors\ValidationError;
 
 /**
- * Publishes a release: every entry is applied in one transaction, each in a savepoint. In
- * all-required mode the first failure undoes everything; in allow-partial mode it skips that entry
- * only. A database conflict (deadlock, lock timeout) publishes nothing in either mode.
+ * Publishes a release: one transaction holds the release, applies every entry (each in a
+ * savepoint) and stores the outcome. In all-required mode the first failure undoes every entry; in
+ * allow-partial mode it skips that entry only. A database conflict (deadlock, lock timeout)
+ * publishes nothing in either mode.
  *
  * @phpstan-type Outcome array{outcome: string, reason: string|null, detail: string|null}
  */
@@ -34,13 +35,7 @@ final class Publisher
      */
     public function publishNow(int|string $id): array
     {
-        $releases = Utils::release($this->strapi);
-        $release = $releases->findOneOrFail($id);
-        Release::assertPending($release, 'published');
-        if (self::isOverdue($release, new \DateTimeImmutable())) {
-            return $releases->format($this->markMissed($release));
-        }
-        $release = $releases->refreshStatus($release);
+        $release = $this->publish($id, 'admin', new \DateTimeImmutable());
         if ($release['status'] === Constants::STATUS_EMPTY) {
             throw new ApplicationError('A release without entries cannot be published');
         }
@@ -48,7 +43,7 @@ final class Publisher
             throw new ApplicationError('This release is not ready to be published: check its entries, then refresh');
         }
 
-        return $releases->format($this->run($release, 'admin'));
+        return Utils::release($this->strapi)->format($release);
     }
 
     /**
@@ -62,7 +57,6 @@ final class Publisher
         $due = $this->strapi->db()->query(Constants::RELEASE_MODEL)->findMany([
             'where' => [
                 'status' => ['$in' => Constants::PENDING_STATUSES],
-                'releasedAt' => null,
                 'scheduledAt' => ['$notNull' => true, '$lte' => self::instant($now)],
             ],
             'orderBy' => [['scheduledAt' => 'asc'], ['id' => 'asc']],
@@ -70,10 +64,11 @@ final class Publisher
         $handled = [];
         foreach ($due as $release) {
             try {
-                self::isOverdue($release, $now) ? $this->markMissed($release) : $this->run($release, 'scheduler');
-                $handled[] = $release['id'];
+                if (self::isReleased($this->publish($release['id'], 'scheduler', $now))) {
+                    $handled[] = $release['id'];
+                }
             } catch (ApplicationError) {
-                // another process claimed it first
+                // published or deleted since it was listed
             }
         }
 
@@ -81,16 +76,54 @@ final class Publisher
     }
 
     /**
-     * @param array<string, mixed> $release
-     * @return array<string, mixed> the release as stored after publishing
+     * Publishes a release and stores its outcome in one transaction that holds the release, so it
+     * is published once, and a server that stops midway leaves it as it was, to be published again.
+     *
+     * @return array<string, mixed> the release as stored; still pending when it was left alone (not
+     *                              ready for the Publish button, or no longer due for the scheduler)
      */
-    private function run(array $release, string $origin): array
+    private function publish(int|string $id, string $origin, \DateTimeImmutable $now): array
     {
-        $this->claim($release);
-        $entries = Utils::release($this->strapi)->entries($release['id']);
-        $outcomes = $this->apply($entries, (string) $release['mode']);
+        $releases = Utils::release($this->strapi);
+        $held = false;
+        try {
+            $stored = $releases->whilePending($id, 'published', function (array $release) use ($releases, &$origin, $now, &$held): array {
+                $held = true;
+                if (self::isOverdue($release, $now)) {
+                    $origin = 'scheduler';
 
-        return $this->finish($release, $entries, $outcomes, $origin);
+                    return $this->finishSkipped($release, Constants::REASON_SERVER_UNAVAILABLE, 'The server was unavailable at the scheduled time');
+                }
+                if ($origin === 'admin') {
+                    $release = $releases->refreshStatus($release);
+                    if ($release['status'] !== Constants::STATUS_READY) {
+                        return $release;
+                    }
+                } elseif (!self::isDue($release, $now)) {
+                    return $release;
+                }
+                $entries = $releases->entries($release['id']);
+
+                return $this->finish($release, $entries, $this->apply($entries, (string) $release['mode']));
+            });
+        } catch (RetryableException $conflict) {
+            if (!$held) {
+                throw $conflict;
+            }
+            $stored = $releases->whilePending($id, 'published', fn (array $release): array => $this->finishSkipped(
+                $release,
+                Constants::REASON_ERROR,
+                'Database conflict, nothing was published: ' . $conflict->getMessage(),
+            ));
+        }
+        if (self::isReleased($stored)) {
+            $this->strapi->eventHub()->emit(Constants::WEBHOOK_EVENT, [
+                'release' => $releases->format($stored),
+                'origin' => $origin,
+            ]);
+        }
+
+        return $stored;
     }
 
     /**
@@ -102,7 +135,8 @@ final class Publisher
         $outcomes = [];
         $readiness = Utils::readiness($this->strapi);
         try {
-            $this->strapi->db()->transaction(function () use ($entries, $mode, $readiness, &$outcomes): void {
+            // undone as a whole when one entry fails and all are required; the outcome is still stored
+            $this->strapi->db()->savepoint(function () use ($entries, $mode, $readiness, &$outcomes): void {
                 foreach ($entries as $entry) {
                     $outcomes[$entry['id']] = $this->applyOne($entry, $readiness);
                     if ($mode === Constants::MODE_ALL_REQUIRED && $outcomes[$entry['id']]['outcome'] === Constants::OUTCOME_SKIPPED) {
@@ -115,10 +149,6 @@ final class Publisher
                 $outcomes[$entry['id']] = ($outcomes[$entry['id']]['outcome'] ?? null) === Constants::OUTCOME_SKIPPED
                     ? $outcomes[$entry['id']]
                     : self::skipped(Constants::REASON_WAITING, 'Not published: another entry of this release failed');
-            }
-        } catch (RetryableException $conflict) {
-            foreach ($entries as $entry) {
-                $outcomes[$entry['id']] = self::skipped(Constants::REASON_ERROR, 'Database conflict, nothing was published: ' . $conflict->getMessage());
             }
         }
 
@@ -145,38 +175,17 @@ final class Publisher
     }
 
     /**
-     * A schedule more than five minutes past: nothing is published and every entry is skipped. A
-     * release without entries is simply done.
+     * Ends a release with every entry skipped for the same reason: a schedule more than five
+     * minutes past, or a database conflict. A release without entries is simply done.
      *
      * @param array<string, mixed> $release
      * @return array<string, mixed>
      */
-    private function markMissed(array $release): array
+    private function finishSkipped(array $release, string $reason, string $detail): array
     {
-        $this->claim($release);
         $entries = Utils::release($this->strapi)->entries($release['id']);
-        $outcomes = [];
-        foreach ($entries as $entry) {
-            $outcomes[$entry['id']] = self::skipped(Constants::REASON_SERVER_UNAVAILABLE, 'The server was unavailable at the scheduled time');
-        }
 
-        return $this->finish($release, $entries, $outcomes, 'scheduler');
-    }
-
-    /**
-     * Only one process publishes a release: the one that sets its `releasedAt`.
-     *
-     * @param array<string, mixed> $release
-     */
-    private function claim(array $release): void
-    {
-        $claimed = $this->strapi->db()->query(Constants::RELEASE_MODEL)->updateMany([
-            'where' => ['id' => $release['id'], 'releasedAt' => null],
-            'data' => ['releasedAt' => self::instant(new \DateTimeImmutable())],
-        ]);
-        if (($claimed['count'] ?? 0) < 1) {
-            throw new ApplicationError('This release is already being published');
-        }
+        return $this->finish($release, $entries, array_fill_keys(array_column($entries, 'id'), self::skipped($reason, $detail)));
     }
 
     /**
@@ -185,7 +194,7 @@ final class Publisher
      * @param array<array-key, Outcome> $outcomes
      * @return array<string, mixed>
      */
-    private function finish(array $release, array $entries, array $outcomes, string $origin): array
+    private function finish(array $release, array $entries, array $outcomes): array
     {
         $counts = [Constants::OUTCOME_PUBLISHED => 0, Constants::OUTCOME_UNPUBLISHED => 0, Constants::OUTCOME_SKIPPED => 0];
         foreach ($entries as $entry) {
@@ -202,33 +211,49 @@ final class Publisher
             $counts[Constants::OUTCOME_SKIPPED] > 0 => Constants::STATUS_PARTIAL,
             default => Constants::STATUS_DONE,
         };
-        $stored = $this->strapi->db()->query(Constants::RELEASE_MODEL)->update([
+
+        return $this->strapi->db()->query(Constants::RELEASE_MODEL)->update([
             'where' => ['id' => $release['id']],
             'data' => [
                 'status' => $status,
+                'releasedAt' => self::instant(new \DateTimeImmutable()),
                 'publishedCount' => $counts[Constants::OUTCOME_PUBLISHED],
                 'unpublishedCount' => $counts[Constants::OUTCOME_UNPUBLISHED],
                 'skippedCount' => $counts[Constants::OUTCOME_SKIPPED],
             ],
         ]) ?? $release;
+    }
 
-        $this->strapi->eventHub()->emit(Constants::WEBHOOK_EVENT, [
-            'release' => Utils::release($this->strapi)->format($stored),
-            'origin' => $origin,
-        ]);
-
-        return $stored;
+    /** @param array<string, mixed> $release */
+    private static function isReleased(array $release): bool
+    {
+        return in_array($release['status'], Constants::RELEASED_STATUSES, true);
     }
 
     /** @param array<string, mixed> $release */
     private static function isOverdue(array $release, \DateTimeImmutable $now): bool
     {
+        return (self::secondsLate($release, $now) ?? 0) > Constants::SCHEDULE_GRACE_SECONDS;
+    }
+
+    /** @param array<string, mixed> $release */
+    private static function isDue(array $release, \DateTimeImmutable $now): bool
+    {
+        return (self::secondsLate($release, $now) ?? -1) >= 0;
+    }
+
+    /**
+     * @param array<string, mixed> $release
+     * @return int|null seconds past its schedule, negative before it, null without one
+     */
+    private static function secondsLate(array $release, \DateTimeImmutable $now): ?int
+    {
         $scheduledAt = $release['scheduledAt'] ?? null;
         if (!is_string($scheduledAt) || $scheduledAt === '') {
-            return false;
+            return null;
         }
 
-        return $now->getTimestamp() - (new \DateTimeImmutable($scheduledAt))->getTimestamp() > Constants::SCHEDULE_GRACE_SECONDS;
+        return $now->getTimestamp() - (new \DateTimeImmutable($scheduledAt))->getTimestamp();
     }
 
     /** @return Outcome */

@@ -31,11 +31,22 @@ final class Values
         if ($timezone === null || $timezone === '') {
             return null;
         }
-        if (!is_string($timezone) || !in_array($timezone, \DateTimeZone::listIdentifiers(), true)) {
+        if (!is_string($timezone) || !self::isTimezone($timezone)) {
             throw self::invalid($field, "{$field} must be an IANA time zone, such as Europe/Paris");
         }
 
         return $timezone;
+    }
+
+    /**
+     * A current IANA name, or an older one that is still an alias (`Asia/Calcutta`, `Europe/Kiev`):
+     * browsers report and list some zones by those. The older list also holds a few entries that
+     * are no zone to a browser (`localtime`, `Factory`), none of them written `Area/Place`.
+     */
+    private static function isTimezone(string $name): bool
+    {
+        return in_array($name, \DateTimeZone::listIdentifiers(), true)
+            || (str_contains($name, '/') && in_array($name, \DateTimeZone::listIdentifiers(\DateTimeZone::ALL_WITH_BC), true));
     }
 
     /**

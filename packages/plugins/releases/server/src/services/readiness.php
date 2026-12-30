@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Strapi\Plugin\Releases\Services;
 
+use Doctrine\DBAL\Exception\RetryableException;
 use Strapi\Core\Strapi;
 use Strapi\Plugin\Releases\Constants;
 use Strapi\Plugin\Releases\Utils\DryRunRollback;
@@ -11,7 +12,7 @@ use Strapi\Utils\Errors\ValidationError;
 
 /**
  * Whether each entry of a release would go through: every publish entry is actually published, one
- * after the other inside one transaction that is then rolled back, so the check is exactly the one
+ * after the other inside one savepoint that is then rolled back, so the check is exactly the one
  * publishing makes (field validation, required relations, unique values, including two entries of
  * the same release clashing with each other). Unpublish entries are always ready.
  *
@@ -30,17 +31,20 @@ final class Readiness
     public function check(array $entries): array
     {
         $checks = [];
-        try {
-            $this->strapi->db()->transaction(function () use ($entries, &$checks): void {
-                foreach ($entries as $entry) {
-                    $checks[$entry['id']] = $entry['action'] === Constants::ACTION_UNPUBLISH
-                        ? self::ready()
-                        : $this->attempt($entry);
-                }
-                throw new DryRunRollback();
-            });
-        } catch (DryRunRollback) {
-        }
+        // a savepoint, not the transaction alone: the caller may be in one that goes on to commit
+        $this->strapi->db()->transaction(function () use ($entries, &$checks): void {
+            try {
+                $this->strapi->db()->savepoint(function () use ($entries, &$checks): void {
+                    foreach ($entries as $entry) {
+                        $checks[$entry['id']] = $entry['action'] === Constants::ACTION_UNPUBLISH
+                            ? self::ready()
+                            : $this->attempt($entry);
+                    }
+                    throw new DryRunRollback();
+                });
+            } catch (DryRunRollback) {
+            }
+        });
 
         return $checks;
     }
@@ -57,6 +61,9 @@ final class Readiness
             $this->strapi->db()->savepoint(fn (): string => $this->apply($entry));
 
             return self::ready();
+        } catch (RetryableException $conflict) {
+            // the database may have ended the transaction: nothing after this would be undone
+            throw $conflict;
         } catch (ValidationError $error) {
             return ['isReady' => false, 'reason' => Constants::REASON_VALIDATION_ERROR, 'detail' => self::describe($error)];
         } catch (\Throwable $error) {
