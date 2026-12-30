@@ -351,6 +351,57 @@ final class PublishingTest extends TestCase
         }
     }
 
+    public function testCheckingAReleaseRunsNoSaveHooksAndPublishingRunsThemOnce(): void
+    {
+        $article = self::article(['title' => 'Watched']);
+        $ran = [];
+        $record = static function (Event $event) use (&$ran): void {
+            $ran[] = $event->action;
+        };
+        $stop = self::strapi()->db()->lifecycles->subscribe([
+            'models' => ['api::article.article'],
+            ...array_fill_keys(['beforeCreate', 'afterCreate', 'beforeUpdate', 'afterUpdate', 'beforeDelete', 'afterDelete'], $record),
+        ]);
+        try {
+            $release = self::releaseWith([['api::article.article', $article, 'publish']]);
+            self::assertSame('ready', self::call('POST', "/releases/{$release['id']}/refresh")[1]['data']['status']);
+            self::assertSame([], $ran, 'adding an entry and checking the release save nothing');
+
+            self::assertSame('done', self::call('POST', "/releases/{$release['id']}/publish")[1]['data']['status']);
+            self::assertSame(1, array_count_values($ran)['beforeCreate'] ?? 0, 'the Publish button checks again, then publishes once');
+        } finally {
+            $stop();
+        }
+    }
+
+    public function testAUniqueValueIsCheckedAgainstWhatIsPublished(): void
+    {
+        $out = self::article(['title' => 'Out already', 'slug' => 'taken-slug']);
+        self::strapi()->documents('api::article.article')->publish(['documentId' => $out, 'locale' => 'en']);
+        self::strapi()->documents('api::article.article')->update(['documentId' => $out, 'locale' => 'en', 'data' => ['title' => 'Out again']]);
+
+        $again = self::releaseWith([['api::article.article', $out, 'publish']]);
+        self::assertSame('ready', $again['status'], 'its own published version does not count');
+
+        $other = self::releaseWith([['api::article.article', self::article(['title' => 'Same slug', 'slug' => 'taken-slug']), 'publish']]);
+        self::assertSame('blocked', $other['status']);
+        self::assertSame('slug: This attribute must be unique', self::entries($other['id'])[0]['detail']);
+
+        self::assertSame('done', self::call('POST', "/releases/{$again['id']}/publish")[1]['data']['status']);
+    }
+
+    public function testEntriesOfOneReleaseSharingAUniqueValueFailWhenPublished(): void
+    {
+        $first = self::article(['title' => 'First', 'slug' => 'shared-slug']);
+        $second = self::article(['title' => 'Second', 'slug' => 'shared-slug']);
+        $release = self::releaseWith([['api::article.article', $first, 'publish'], ['api::article.article', $second, 'publish']]);
+        self::assertSame('ready', $release['status'], 'each is fine on its own');
+
+        self::assertSame('failed', self::call('POST', "/releases/{$release['id']}/publish")[1]['data']['status']);
+        self::assertSame(['waiting', 'validation-error'], array_column(self::entries($release['id']), 'reason'));
+        self::assertFalse(self::isPublished('api::article.article', $first), 'all required: nothing is published');
+    }
+
     public function testPublishingNeedsThePublishPermission(): void
     {
         $release = self::releaseWith([['api::article.article', self::article(['title' => 'Guarded']), 'publish']]);
