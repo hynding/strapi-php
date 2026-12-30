@@ -4,17 +4,22 @@ declare(strict_types=1);
 
 namespace Strapi\Plugin\Releases\Services;
 
-use Doctrine\DBAL\Exception\RetryableException;
+use Doctrine\DBAL\Exception as DatabaseException;
+use Strapi\Core\Services\DocumentService\Transform\Data;
+use Strapi\Core\Services\DocumentService\Utils\Populate;
 use Strapi\Core\Strapi;
 use Strapi\Plugin\Releases\Constants;
-use Strapi\Plugin\Releases\Utils\DryRunRollback;
+use Strapi\Types\Schema\Schema;
+use Strapi\Utils\ContentTypes;
 use Strapi\Utils\Errors\ValidationError;
 
 /**
- * Whether each entry of a release would go through: every publish entry is actually published, one
- * after the other inside one savepoint that is then rolled back, so the check is exactly the one
- * publishing makes (field validation, required relations, unique values, including two entries of
- * the same release clashing with each other). Unpublish entries are always ready.
+ * Whether each entry of a release would go through: every publish entry's draft is put through the
+ * validation that publishing runs (required fields, lengths, relations, values already taken by
+ * another published entry). Nothing is written, so a project's own save hooks (database
+ * lifecycles, document middlewares) do not run. What only publishing can find is left to it: two
+ * entries of the release sharing a unique value, or a hook that refuses. Unpublish entries are
+ * always ready.
  *
  * @phpstan-type Check array{isReady: bool, reason: string|null, detail: string|null}
  */
@@ -31,44 +36,70 @@ final class Readiness
     public function check(array $entries): array
     {
         $checks = [];
-        // a savepoint, not the transaction alone: the caller may be in one that goes on to commit
-        $this->strapi->db()->transaction(function () use ($entries, &$checks): void {
-            try {
-                $this->strapi->db()->savepoint(function () use ($entries, &$checks): void {
-                    foreach ($entries as $entry) {
-                        $checks[$entry['id']] = $entry['action'] === Constants::ACTION_UNPUBLISH
-                            ? self::ready()
-                            : $this->attempt($entry);
-                    }
-                    throw new DryRunRollback();
-                });
-            } catch (DryRunRollback) {
-            }
-        });
+        foreach ($entries as $entry) {
+            $checks[$entry['id']] = $entry['action'] === Constants::ACTION_UNPUBLISH ? self::ready() : $this->checkPublish($entry);
+        }
 
         return $checks;
     }
 
     /**
-     * Applies one entry in a savepoint: a failure undoes only that entry.
-     *
      * @param array<string, mixed> $entry
      * @return Check
      */
-    public function attempt(array $entry): array
+    private function checkPublish(array $entry): array
     {
         try {
-            $this->strapi->db()->savepoint(fn (): string => $this->apply($entry));
+            $this->validate($entry);
 
             return self::ready();
-        } catch (RetryableException $conflict) {
-            // the database may have ended the transaction: nothing after this would be undone
-            throw $conflict;
+        } catch (DatabaseException $error) {
+            // the database's trouble, not the entry's
+            throw $error;
         } catch (ValidationError $error) {
             return ['isReady' => false, 'reason' => Constants::REASON_VALIDATION_ERROR, 'detail' => self::describe($error)];
         } catch (\Throwable $error) {
             return ['isReady' => false, 'reason' => Constants::REASON_ERROR, 'detail' => $error->getMessage()];
         }
+    }
+
+    /**
+     * Validates the draft as `Entries::publish()` and `Entries::create()` do in the Document Service.
+     * Publishing first deletes the version that is out now; here it is still there, so it is passed
+     * as the entity the unique checks leave out.
+     *
+     * @param array<string, mixed> $entry
+     */
+    private function validate(array $entry): void
+    {
+        $contentType = $this->contentType($entry);
+        $uid = (string) $entry['contentType'];
+        $where = ['documentId' => (string) $entry['entryDocumentId'], ...self::locale($entry)];
+        $rows = $this->strapi->db()->query($uid);
+        $draft = $rows->findOne([
+            'where' => [...$where, 'publishedAt' => null],
+            'populate' => Populate::getDeepPopulate($this->strapi, $uid, ['relationalFields' => ['documentId', 'locale']]),
+        ]);
+        if ($draft === null) {
+            throw new ValidationError('The entry no longer exists');
+        }
+        $published = $rows->findOne(['where' => [...$where, 'publishedAt' => ['$notNull' => true]], 'select' => ['id']]);
+
+        $locale = $draft['locale'] ?? null;
+        unset($draft['id']);
+        $draft['publishedAt'] = (new \DateTimeImmutable())->format('Y-m-d\TH:i:s.v\Z');
+        $data = Data::transformData($this->strapi, $draft, [
+            'uid' => $uid,
+            'locale' => $locale,
+            'status' => 'published',
+            'allowMissingId' => true,
+            'useRequestCache' => false,
+        ]);
+        $this->strapi->entityValidator()->validateEntityCreation($contentType, $data, [
+            'isDraft' => false,
+            'locale' => $locale,
+            'strictRelations' => $this->strapi->config()->get('api.documents.strictRelations') === true,
+        ], $published);
     }
 
     /**
@@ -80,19 +111,9 @@ final class Readiness
      */
     public function apply(array $entry): string
     {
-        $uid = (string) $entry['contentType'];
-        $contentType = $this->strapi->contentTypes()[$uid] ?? null;
-        if ($contentType === null) {
-            throw new ValidationError("The content type {$uid} no longer exists");
-        }
-        if (!\Strapi\Utils\ContentTypes::hasDraftAndPublish($contentType)) {
-            throw new ValidationError("The content type {$uid} no longer uses Draft & Publish");
-        }
-        $params = ['documentId' => (string) $entry['entryDocumentId']];
-        if (is_string($entry['locale'] ?? null) && $entry['locale'] !== '') {
-            $params['locale'] = $entry['locale'];
-        }
-        $documents = $this->strapi->documents($uid);
+        $this->contentType($entry);
+        $params = ['documentId' => (string) $entry['entryDocumentId'], ...self::locale($entry)];
+        $documents = $this->strapi->documents((string) $entry['contentType']);
         if ($documents->findOne($params) === null) {
             throw new ValidationError('The entry no longer exists');
         }
@@ -104,6 +125,32 @@ final class Readiness
         $documents->publish($params);
 
         return 'published';
+    }
+
+    /** @param array<string, mixed> $entry */
+    private function contentType(array $entry): Schema
+    {
+        $uid = (string) $entry['contentType'];
+        $contentType = $this->strapi->contentTypes()[$uid] ?? null;
+        if ($contentType === null) {
+            throw new ValidationError("The content type {$uid} no longer exists");
+        }
+        if (!ContentTypes::hasDraftAndPublish($contentType)) {
+            throw new ValidationError("The content type {$uid} no longer uses Draft & Publish");
+        }
+
+        return $contentType;
+    }
+
+    /**
+     * @param array<string, mixed> $entry
+     * @return array{locale?: string}
+     */
+    private static function locale(array $entry): array
+    {
+        $locale = $entry['locale'] ?? null;
+
+        return is_string($locale) && $locale !== '' ? ['locale' => $locale] : [];
     }
 
     /** @return Check */
